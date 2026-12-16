@@ -218,10 +218,24 @@ endif()
 
 check_function_exists(dbopen DBOPEN_IN_LIBC)
 if(NOT DBOPEN_IN_LIBC)
-    target_link_libraries(nvi PRIVATE db1)
+    # Some Linux distros (e.g. Fedora) provide the DB 1.85 API as a
+    # compatibility layer on top of Berkeley DB 5.x: db_185.h defines
+    # dbopen() as __db185_open(), exported by libdb.
+    find_library(DB_LIBRARY NAMES db1 db)
+    find_path(DB185_INCLUDE_DIR db_185.h)
+    if(DB185_INCLUDE_DIR)
+        target_compile_definitions(nvi PRIVATE NVI_DB185)
+        target_include_directories(nvi PRIVATE ${DB185_INCLUDE_DIR})
+    else()
+        find_path(DB_INCLUDE_DIR db.h PATH_SUFFIXES db1)
+        target_include_directories(nvi PRIVATE ${DB_INCLUDE_DIR})
+    endif()
+    if(DB_LIBRARY)
+        target_link_libraries(nvi PRIVATE ${DB_LIBRARY})
+    elseif(NOT DB185_INCLUDE_DIR)
+        target_link_libraries(nvi PRIVATE db1)
+    endif()
 endif()
-find_path(DB_INCLUDE_DIR db.h PATH_SUFFIXES db1)
-target_include_directories(nvi PRIVATE ${DB_INCLUDE_DIR})
 
 check_include_files(libutil.h HAVE_LIBUTIL_H)
 check_include_files(ncurses.h HAVE_NCURSES_H)

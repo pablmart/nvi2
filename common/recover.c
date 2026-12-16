@@ -98,7 +98,6 @@
 
 #define	VI_DHEADER	"X-vi-data:"
 
-static int	 rcv_copy(SCR *, int, char *);
 static void	 rcv_email(SCR *, char *);
 static int	 rcv_mailfile(SCR *, int, char *);
 static int	 rcv_mktemp(SCR *, char *, char *);
@@ -198,12 +197,27 @@ rcv_init(SCR *sp)
 		/* Turn on a busy message, and sync it to backing store. */
 		sp->gp->scr_busy(sp,
 		    "057|Copying file for recovery...", BUSY_ON);
+#ifdef NVI_DB185
+		/*
+		 * The DB 1.85 compatibility layer in Berkeley DB 5.x
+		 * doesn't support R_RECNOSYNC; the backing file already
+		 * contains a copy of the original file, so refresh it
+		 * from the buffer instead.
+		 */
+		if (file_write(sp, NULL, NULL, ep->rcv_path, FS_FORCE)) {
+			msgq_str(sp, M_SYSERR, ep->rcv_path,
+			    "058|Preservation failed: %s");
+			sp->gp->scr_busy(sp, NULL, BUSY_OFF);
+			goto err;
+		}
+#else
 		if (ep->db->sync(ep->db, R_RECNOSYNC)) {
 			msgq_str(sp, M_SYSERR, ep->rcv_path,
 			    "058|Preservation failed: %s");
 			sp->gp->scr_busy(sp, NULL, BUSY_OFF);
 			goto err;
 		}
+#endif
 		sp->gp->scr_busy(sp, NULL, BUSY_OFF);
 	}
 
@@ -243,12 +257,26 @@ rcv_sync(SCR *sp, u_int flags)
 
 	/* Sync the file if it's been modified. */
 	if (F_ISSET(ep, F_MODIFIED)) {
+#ifdef NVI_DB185
+		/*
+		 * The DB 1.85 compatibility layer in Berkeley DB 5.x
+		 * doesn't support R_RECNOSYNC; write the current buffer
+		 * contents to the backing file ourselves.
+		 */
+		if (file_write(sp, NULL, NULL, ep->rcv_path, FS_FORCE)) {
+			F_CLR(ep, F_RCV_ON | F_RCV_NORM);
+			msgq_str(sp, M_SYSERR,
+			    ep->rcv_path, "060|File backup failed: %s");
+			return (1);
+		}
+#else
 		if (ep->db->sync(ep->db, R_RECNOSYNC)) {
 			F_CLR(ep, F_RCV_ON | F_RCV_NORM);
 			msgq_str(sp, M_SYSERR,
 			    ep->rcv_path, "060|File backup failed: %s");
 			return (1);
 		}
+#endif
 
 		/* REQUEST: don't remove backing file on exit. */
 		if (LF_ISSET(RCV_PRESERVE))
@@ -782,8 +810,10 @@ next:			free(recpath);
 /*
  * rcv_copy --
  *	Copy a recovery file.
+ *
+ * PUBLIC: int rcv_copy(SCR *, int, char *);
  */
-static int
+int
 rcv_copy(SCR *sp, int wfd, char *fname)
 {
 	int nr, nw, off, rfd;

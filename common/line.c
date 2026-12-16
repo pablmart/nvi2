@@ -270,14 +270,36 @@ db_append(SCR *sp, int update, recno_t lno, CHAR_T *p, size_t len)
 	INT2FILE(sp, p, len, fp, flen);
 
 	/* Update file. */
-	key.data = &lno;
-	key.size = sizeof(lno);
-	data.data = fp;
-	data.size = flen;
-	if (ep->db->put(ep->db, &key, &data, R_IAFTER) == -1) {
-		msgq(sp, M_SYSERR,
-		    "004|unable to append to line %lu", (u_long)lno);
-		return (1);
+	{
+		recno_t nno = lno;
+		u_int pflags = R_IAFTER;
+#ifdef NVI_DB185
+		/*
+		 * DB 1.85 accepted R_IAFTER with record number 0 ("insert
+		 * as the new first line"); the Berkeley DB 5.x compat
+		 * layer rejects recno 0.  Do it by hand.
+		 */
+		if (lno == 0) {
+			recno_t last;
+
+			if (db_last(sp, &last))
+				return (1);
+			nno = 1;
+			if (last == 0)
+				pflags = 0;	/* Empty: put record 1. */
+			else
+				pflags = R_IBEFORE; /* Insert before line 1. */
+		}
+#endif
+		key.data = &nno;
+		key.size = sizeof(nno);
+		data.data = fp;
+		data.size = flen;
+		if (ep->db->put(ep->db, &key, &data, pflags) == -1) {
+			msgq(sp, M_SYSERR,
+			    "004|unable to append to line %lu", (u_long)lno);
+			return (1);
+		}
 	}
 
 	/* Flush the cache, update line count, before screen update. */
@@ -342,14 +364,34 @@ db_insert(SCR *sp, recno_t lno, CHAR_T *p, size_t len)
 	INT2FILE(sp, p, len, fp, flen);
 		
 	/* Update file. */
-	key.data = &lno;
-	key.size = sizeof(lno);
-	data.data = fp;
-	data.size = flen;
-	if (ep->db->put(ep->db, &key, &data, R_IBEFORE) == -1) {
-		msgq(sp, M_SYSERR,
-		    "005|unable to insert at line %lu", (u_long)lno);
-		return (1);
+	{
+		recno_t nno = lno;
+		u_int pflags = R_IBEFORE;
+#ifdef NVI_DB185
+		/*
+		 * DB 1.85 accepted R_IBEFORE with record number 0 (the
+		 * buffer is empty, the new line becomes line 1); the
+		 * Berkeley DB 5.x compat layer rejects recno 0.
+		 */
+		if (lno == 0) {
+			recno_t last;
+
+			if (db_last(sp, &last))
+				return (1);
+			nno = 1;
+			if (last == 0)
+				pflags = 0;	/* Empty: put record 1. */
+		}
+#endif
+		key.data = &nno;
+		key.size = sizeof(nno);
+		data.data = fp;
+		data.size = flen;
+		if (ep->db->put(ep->db, &key, &data, pflags) == -1) {
+			msgq(sp, M_SYSERR,
+			    "005|unable to insert at line %lu", (u_long)lno);
+			return (1);
+		}
 	}
 
 	/* Flush the cache, update line count, before screen update. */

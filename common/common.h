@@ -11,7 +11,11 @@
 #define TCSASOFT 0
 #endif
 
+#ifdef NVI_DB185
+#include <db_185.h>	/* DB 1.85 compat layer on top of BDB 5.x */
+#else
 #include <db.h>
+#endif
 #include <regex.h>		/* May refer to the bundled regex. */
 #include <stdint.h>
 

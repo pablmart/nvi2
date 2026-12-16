@@ -121,7 +121,7 @@ file_init(SCR *sp, FREF *frp, char *rcv_name, int flags)
 	struct stat sb;
 	size_t psize;
 	int fd, exists, open_err, readonly;
-	char *oname, *tname;
+	char *oname, *tname, *dbname;
 
 	open_err = readonly = 0;
 
@@ -244,19 +244,54 @@ file_init(SCR *sp, FREF *frp, char *rcv_name, int flags)
 	oinfo.psize = psize;
 	oinfo.flags = F_ISSET(sp->gp, G_SNAPSHOT) ? R_SNAPSHOT : 0;
 	if (rcv_name == NULL) {
+#ifndef NVI_DB185
 		if (!rcv_tmp(sp, ep, frp->name))
 			oinfo.bfname = ep->rcv_path;
+		dbname = oname;
+#else
+		if (rcv_tmp(sp, ep, frp->name)) {
+			msgq(sp, M_ERR,
+			    "056|Modifications not recoverable if the session fails");
+			goto err;
+		}
+		/*
+		 * The DB 1.85 compatibility layer in Berkeley DB 5.x maps
+		 * the recno file name to a "source" file which is rewritten
+		 * from the in-memory database when the database is closed,
+		 * and it does not support bfname.  Opening the real file
+		 * would write discarded edits back on :q!.  Copy the file
+		 * into the recovery file and use that as the backing store
+		 * instead; :w is then the only writer of the real file.
+		 */
+		if ((fd = open(ep->rcv_path, O_WRONLY | O_TRUNC, 0)) == -1 ||
+		    rcv_copy(sp, fd, oname) || close(fd)) {
+			if (fd != -1)
+				(void)close(fd);
+			msgq(sp, M_SYSERR, NULL);
+			goto err;
+		}
+		dbname = ep->rcv_path;
+#endif
 	} else {
 		if ((ep->rcv_path = strdup(rcv_name)) == NULL) {
 			msgq(sp, M_SYSERR, NULL);
 			goto err;
 		}
+#ifndef NVI_DB185
 		oinfo.bfname = ep->rcv_path;
+		dbname = NULL;
+#else
+		/*
+		 * Recovering: read the recovery file itself as the source,
+		 * so the (rewritten on close) copy stays in /var/tmp.
+		 */
+		dbname = rcv_name;
+#endif
 		F_SET(ep, F_MODIFIED);
 	}
 
 	/* Open a db structure. */
-	if ((ep->db = dbopen(rcv_name == NULL ? oname : NULL,
+	if ((ep->db = dbopen(dbname,
 	    O_NONBLOCK | O_RDONLY,
 	    S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH,
 	    DB_RECNO, &oinfo)) == NULL) {
